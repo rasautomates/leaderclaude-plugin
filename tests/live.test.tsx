@@ -167,6 +167,27 @@ test('sends what an earlier session left behind', async ($, on) => {
   expect(w.sent().filter(b => b.session_id === 'old').length).toBe(1)
 })
 
+const quiet = (lastTs: number) => ({ task: DECK, isClaimDue: false, events: [], last: null, activeMs: 40 * M, lastTs })
+
+test('keeps the task and time of a session that is only quiet', async ($, on) => {
+  const w = world(on, { store: { 'session:other': quiet(T0 - 15 * M) } })
+  await begin($)
+  await w.clock.advance(M)
+  // Back from a break in the other terminal, after this one has cleaned up.
+  await $.classic.UserPromptSubmit({ session_id: 'other', cwd: '/work', prompt: 'back' })
+  expect(w.status.at(-1)).toBe('League timer 45m · Pitch deck')
+  await w.clock.advance(2 * M)
+  expect(w.sent().filter(b => b.session_id === 'other').map(b => b.task_id)).toEqual(['t1'])
+})
+
+test('forgets a session not used for two weeks', async ($, on) => {
+  const w = world(on, { store: { 'session:other': quiet(T0 - 15 * 24 * 60 * M) } })
+  await begin($)
+  await w.clock.advance(M)
+  await $.classic.UserPromptSubmit({ session_id: 'other', cwd: '/work', prompt: 'back' })
+  expect(w.status.at(-1)).toBe('League timer 0m · octocat/hello-world')
+})
+
 test('does nothing when switched off', async ($, on) => {
   const w = world(on, { env: { LEADERCLAUDE_DISABLE: '1' } })
   await begin($)

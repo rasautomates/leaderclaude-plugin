@@ -32,7 +32,7 @@ const SEND_EVERY_MS = 60_000
 const PLACE_CACHE_MS = 30_000
 const MAX_WAIT_MS = 15 * 60_000
 const NOT_LIVE_WAIT_MS = 30 * 60_000
-/** A record this quiet belongs to a session that ended without sending everything. */
+/** A session this quiet may have ended without sending everything, so another one sends the rest. */
 const LEFT_BEHIND_MS = 10 * 60_000
 const SWEEP_EVERY_MS = 30 * 60_000
 
@@ -148,15 +148,17 @@ async function sendSession($: Engine, sessionId: string): Promise<Saved | null> 
   }
 }
 
-/** Records of sessions that ended without sending everything. */
+/**
+ * Sends what quiet sessions still have waiting. A quiet session may only be paused in another terminal, or resumed later,
+ * so its record (the picked task, the time so far) stays until it's too old for the server to take.
+ */
 async function sweep($: Engine, current: string | null, now: number) {
   for (const key of await $.store.keys()) {
     if (!key.startsWith(PREFIX) || key === PREFIX + current) continue
     const held = await $.store.get(key, { isVersioned: true })
     if (!isSaved(held.value) || now - held.value.lastTs < LEFT_BEHIND_MS) continue
     if (now - held.value.lastTs < MAX_AGE_MS) await sendSession($, key.slice(PREFIX.length))
-    const left = await $.store.get(key, { isVersioned: true })
-    if (!isSaved(left.value) || now - left.value.lastTs >= LEFT_BEHIND_MS) await $.store.delete(key, { ifVersion: left.version })
+    else await $.store.delete(key, { ifVersion: held.version })
   }
 }
 
