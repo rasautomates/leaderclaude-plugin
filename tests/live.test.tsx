@@ -1,0 +1,176 @@
+import type { On } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+
+const T0 = Date.parse('2026-12-22T12:00:00Z')
+const M = 60_000
+const DECK = { id: 't1', title: 'Pitch deck' }
+
+type Call = { tool: string; args: any }
+type World = { remote?: string | null; env?: Record<string, string>; store?: Record<string, unknown>; isRefusing?: boolean }
+
+/** Everything beneath the plugin: the clock, the disk, git and a LeaderClaude server that keeps what it's told. */
+function world(on: On, w: World = {}) {
+  const clock = mock.clock(on, { now: T0 })
+  mock.store(on, w.store ?? {})
+  mock.env(on, w.env ?? {})
+  const calls: Call[] = []
+  const server = { fail: null as string | null, isDown: false }
+  const status: (string | undefined)[] = []
+  on('command.register', () => ({ value: { command: 'league-timer' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.log', () => ({ value: undefined }))
+  on('session.waitUntil', () => ({ value: undefined }))
+  on('ui.status', (_, e: any) => {
+    status.push(e.text)
+    return { value: undefined }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('vcs.detect', (_, e) => ({
+    vcs: 'git', root: e.path, mainRoot: null, revision: null, branch: 'feat/example', defaultBranch: 'main',
+    remote: w.remote === undefined ? 'https://github.com/Octocat/hello-world.git' : w.remote,
+  }))
+  on('mcp.connect', (_, e: any) => ({
+    value: server.isDown ? { isConnected: false, reason: 'auth', message: 'needs sign-in' } : { isConnected: true, server: `plugin:leaderclaude:${e.server}` },
+  }))
+  on('mcp.call', (_, e: any) => {
+    calls.push({ tool: e.tool, args: e.args })
+    if (server.fail) return { value: { isError: true, content: [{ type: 'text', text: server.fail }] } }
+    const answer = e.tool === 'list_todo'
+      ? [{ my_open_tasks: [{ ...DECK, status: 'committed' }] }]
+      : { accepted: e.args.events.length, dropped: 0, claimed: 0, task_id: w.isRefusing ? null : (e.args.task_id ?? null) }
+    return { value: { isError: false, content: [{ type: 'text', text: JSON.stringify(answer) }] } }
+  })
+  for (const name of ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'SubagentStop', 'SessionEnd'] as const)
+    on(`classic.${name}` as 'classic.Stop', () => ({}))
+  const sent = () => calls.filter(c => c.tool === 'record_activity').map(c => c.args)
+  return { clock, calls, server, status, sent }
+}
+
+const WHO = { session_id: 's1', cwd: '/work' }
+const PANE = {
+  plugin: 'leaderclaude', component: 'Pane', requestId: 'league-timer', surface: 'desktop',
+  props: { title: 'League timer', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
+} as const
+
+async function begin($: any) {
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  await $.classic.UserPromptSubmit({ ...WHO, prompt: 'a secret plan' })
+}
+
+test('sends a turn’s timing and place, and nothing it was told', async ($, on) => {
+  const w = world(on)
+  await begin($)
+  await w.clock.advance(2 * M)
+  await $.classic.Stop({ ...WHO, stop_hook_active: false })
+  await w.clock.advance(M)
+  const place = { repo: 'octocat/hello-world', branch: 'feat/example' }
+  expect(w.sent().flatMap(b => b.events)).toEqual([
+    { event: 'UserPromptSubmit', ts: T0, ...place },
+    { event: 'Stop', ts: T0 + 2 * M, ...place },
+  ])
+  expect(w.sent().every(b => b.session_id === 's1')).toBe(true)
+  expect(JSON.stringify(w.calls).includes('secret')).toBe(false)
+  expect(w.status.at(-1)).toBe('League timer 2m · octocat/hello-world')
+})
+
+test('names neither repo nor branch outside GitHub', async ($, on) => {
+  const w = world(on, { remote: 'https://gitlab.com/client/private.git' })
+  await begin($)
+  await w.clock.advance(M)
+  expect(w.sent()[0].events).toEqual([{ event: 'UserPromptSubmit', ts: T0 }])
+})
+
+test('keeps time while the server is down, then sends each event once', async ($, on) => {
+  const w = world(on)
+  w.server.isDown = true
+  await begin($)
+  await w.clock.advance(M)
+  expect(w.sent()).toEqual([])
+  expect(w.status.at(-1)).toContain('not sent yet')
+  w.server.isDown = false
+  await w.clock.advance(20 * M)
+  expect(w.sent().flatMap(b => b.events).map((e: any) => e.ts)).toEqual([T0])
+  expect(w.status.at(-1)!.includes('not sent')).toBe(false)
+})
+
+test('says so, and asks rarely, when the site has no live time yet', async ($, on) => {
+  const w = world(on)
+  w.server.fail = 'MCP error -32602: Tool record_activity not found'
+  await begin($)
+  await w.clock.advance(20 * M)
+  expect(w.sent().length).toBe(1)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /doesn’t take live time yet/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('puts a session on a task from the pane, and takes it off', async ($, on) => {
+  const w = world(on, { remote: null })
+  await begin($)
+  await w.clock.advance(M)
+  await $.command.run({ command: 'league-timer', args: '' } as any)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /Doesn’t count until you pick a task/ })).toBeDefined()
+  await ui.press({ key: 'task-t1' })
+  expect(w.sent().at(-1)).toEqual({ session_id: 's1', task_id: 't1', events: [] })
+  expect(await ui.find({ type: 'Text', text: /Counts on “Pitch deck”/ })).toBeDefined()
+  await $.classic.Stop({ ...WHO, stop_hook_active: false })
+  await w.clock.advance(M)
+  expect(w.sent().at(-1).task_id).toBe('t1')
+  await ui.press({ key: 'no-task' })
+  expect(await ui.find({ type: 'Text', text: /Doesn’t count until/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('drops a task the server says can’t take time', async ($, on) => {
+  const w = world(on, { remote: null, isRefusing: true })
+  await begin($)
+  await $.command.run({ command: 'league-timer', args: '' } as any)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'task-t1' })
+  expect(await ui.find({ key: 'no-task' })).toBe(undefined)
+  expect(w.sent().length).toBe(2)
+  await ui.unmount()
+})
+
+test('sends as each turn ends, and keeps what a closing session can’t send', async ($, on) => {
+  const w = world(on)
+  await begin($)
+  await $.classic.Stop({ ...WHO, stop_hook_active: false })
+  await w.clock.advance(0)
+  expect(w.sent().flatMap(b => b.events).map((e: any) => e.event)).toEqual(['UserPromptSubmit', 'Stop'])
+  w.server.isDown = true
+  await w.clock.advance(1_000)
+  await $.classic.SessionEnd({ ...WHO, reason: 'other' })
+  w.server.isDown = false
+  await $.classic.UserPromptSubmit({ session_id: 's2', cwd: '/work', prompt: 'next' })
+  await w.clock.advance(40 * M)
+  expect(w.sent().filter(b => b.session_id === 's1').flatMap(b => b.events).map((e: any) => e.event)).toEqual(['UserPromptSubmit', 'Stop', 'SessionEnd'])
+})
+
+test('sends the rest when the session ends', async ($, on) => {
+  const w = world(on)
+  await begin($)
+  await $.classic.SessionEnd({ ...WHO, reason: 'other' })
+  expect(w.sent().flatMap(b => b.events).map((e: any) => e.event)).toEqual(['UserPromptSubmit', 'SessionEnd'])
+})
+
+test('sends what an earlier session left behind', async ($, on) => {
+  const ts = T0 - 60 * M
+  const left = { event: 'Stop', ts, repo: null, branch: null, task: null }
+  const w = world(on, { store: { 'session:old': { task: null, isClaimDue: false, events: [left], last: left, activeMs: 0, lastTs: ts } } })
+  await begin($)
+  await w.clock.advance(M)
+  expect(w.sent().find(b => b.session_id === 'old')?.events).toEqual([{ event: 'Stop', ts }])
+  await w.clock.advance(60 * M)
+  expect(w.sent().filter(b => b.session_id === 'old').length).toBe(1)
+})
+
+test('does nothing when switched off', async ($, on) => {
+  const w = world(on, { env: { LEADERCLAUDE_DISABLE: '1' } })
+  await begin($)
+  await w.clock.advance(5 * M)
+  expect(w.calls).toEqual([])
+  expect(w.status).toEqual([])
+})

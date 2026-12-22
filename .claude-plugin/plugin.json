@@ -1,0 +1,37 @@
+{
+  "name": "leaderclaude",
+  "displayName": "LeaderClaude",
+  "version": "0.3.0",
+  "description": "Play your LeaderClaude league from Claude: measures Claude Code active time per repo and branch (hooks), and adds league tools (commit, size, submit, log chat time, scoreboard) via the LeaderClaude MCP server.",
+  "author": {
+    "name": "rasautomates"
+  },
+  "homepage": "https://github.com/rasautomates/leaderclaude-plugin#readme",
+  "repository": "https://github.com/rasautomates/leaderclaude-plugin",
+  "license": "UNLICENSED",
+  "icon": "./.claude-plugin/icon.png",
+  "privacyPolicyUrl": "https://leaderclaude.com/privacy",
+  "types": "./types/index.d.ts",
+  "keywords": [
+    "productivity",
+    "league",
+    "telemetry",
+    "leaderboard"
+  ],
+  "userConfig": {
+    "server_url": {
+      "type": "string",
+      "title": "LeaderClaude server URL",
+      "description": "Where your league runs (no trailing slash)",
+      "required": true,
+      "default": "https://leaderclaude.com"
+    },
+    "api_token": {
+      "type": "string",
+      "title": "Plugin token",
+      "description": "Create one under Plugin & settings in the LeaderClaude web app. Starts with lc_. Leave empty if you added LeaderClaude as a connector in Claude.",
+      "sensitive": true,
+      "required": false
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "leaderclaude-plugin",
+  "description": "The LeaderClaude plugin for Claude Code",
+  "owner": {
+    "name": "rasautomates"
+  },
+  "plugins": [
+    {
+      "name": "leaderclaude",
+      "source": "./",
+      "description": "Times your Claude Code sessions for your LeaderClaude league, with a live timer and league tools. No prompts or code leave your machine."
+    }
+  ]
+}
