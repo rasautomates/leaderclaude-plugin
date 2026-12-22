@@ -31,6 +31,12 @@ export function repoSlug(remote: string | null | undefined): string | null {
   return m ? `${m[1]}/${m[2]}`.toLowerCase() : null
 }
 
+/**
+ * A call the timer itself makes. Claude Code reports it as a tool use like any other, and counting it would keep an idle
+ * session live. The server part of the name depends on how LeaderClaude was added, so only the tool's name is read.
+ */
+export const isOwnCall = (toolName: string) => /^mcp__.+__(record_activity|list_todo)$/.test(toolName)
+
 export function addEvent(s: Saved, event: EventName, ts: number, place: Place): Saved {
   const gap = s.lastTs > 0 ? Math.max(0, ts - s.lastTs) : 0
   const one: Kept = { event, ts, repo: place.repo, branch: place.branch, task: s.task?.id ?? null }

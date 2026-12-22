@@ -174,3 +174,20 @@ test('does nothing when switched off', async ($, on) => {
   expect(w.calls).toEqual([])
   expect(w.status).toEqual([])
 })
+
+test('never counts its own calls as work', async ($, on) => {
+  const w = world(on)
+  await begin($)
+  w.server.isDown = true
+  await $.classic.Stop({ ...WHO, stop_hook_active: false })
+  await w.clock.advance(M)
+  w.server.isDown = false
+  // Claude Code reports a call the timer makes as a tool use, up to hours after the player's last one.
+  for (const tool_name of ['mcp__plugin_leaderclaude_leaderclaude__record_activity', 'mcp__claude_ai_LeaderClaude__list_todo']) {
+    await w.clock.advance(4 * M)
+    await $.classic.PostToolUse({ ...WHO, tool_name, tool_input: {}, tool_response: {}, tool_use_id: 'x' })
+  }
+  await w.clock.advance(20 * M)
+  expect(w.sent().flatMap(b => b.events).map((e: any) => e.event)).toEqual(['UserPromptSubmit', 'Stop'])
+  expect(w.status.at(-1)).toBe('League timer 0m · octocat/hello-world')
+})

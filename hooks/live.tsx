@@ -14,6 +14,7 @@ import {
   afterSent,
   duration,
   emptySaved,
+  isOwnCall,
   MAX_AGE_MS,
   nextBatch,
   openTasks,
@@ -233,7 +234,7 @@ export const register: Register = on => {
     return next(e)
   })
   on('classic.PostToolUse', async ($, e, next) => {
-    await note($, 'PostToolUse', e)
+    if (!isOwnCall(e.tool_name)) await note($, 'PostToolUse', e)
     return next(e)
   })
   on('classic.SubagentStop', async ($, e, next) => {

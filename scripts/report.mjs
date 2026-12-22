@@ -14,6 +14,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 const EVENTS = new Set(["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "SessionEnd"]);
+// The live timer's own calls (hooks/live.tsx). Counting them would keep an idle session live.
+const OWN_CALL = /^mcp__.+__(record_activity|list_todo)$/;
 const FLUSH_ON = new Set(["SessionStart", "Stop", "SessionEnd"]);
 const FLUSH_EVERY_MS = 5 * 60_000;
 const FLUSH_AT_LINES = 200;
@@ -142,6 +144,7 @@ async function main() {
   const input = readStdin();
   const event = input.hook_event_name;
   if (!EVENTS.has(event) || !input.session_id) return;
+  if (event === "PostToolUse" && OWN_CALL.test(String(input.tool_name))) return;
   mkdirSync(dataDir, { recursive: true });
 
   const state = readState();

@@ -1,7 +1,7 @@
 {
   "name": "leaderclaude",
   "displayName": "LeaderClaude",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Play your LeaderClaude league from Claude: measures Claude Code active time per repo and branch (hooks), and adds league tools (commit, size, submit, log chat time, scoreboard) via the LeaderClaude MCP server.",
   "author": {
     "name": "rasautomates"
@@ -22,7 +22,7 @@
     "server_url": {
       "type": "string",
       "title": "LeaderClaude server URL",
-      "description": "Where your league runs (no trailing slash)",
+      "description": "The full address where your league runs, starting with https:// (no trailing slash)",
       "required": true,
       "default": "https://leaderclaude.com"
     },
