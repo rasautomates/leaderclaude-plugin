@@ -3,8 +3,8 @@
 // Sent, through the LeaderClaude connection the session already has: event name, time, session id, GitHub repo and
 // branch, and the task you picked. Never prompts, tool inputs or outputs, file paths or code.
 //
-// It hears the same six events as scripts/report.mjs, so both measure the same time, and the server counts a session
-// once however many times it hears of it. This module never sees a token: Claude Code makes the call.
+// It hears the same six events as scripts/report.mjs, and also keeps time while a shell command runs. The server counts a
+// session once however many times it hears of it. This module never sees a token: Claude Code makes the call.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
@@ -14,6 +14,7 @@ import {
   afterSent,
   duration,
   emptySaved,
+  isBeatDue,
   isOwnCall,
   MAX_AGE_MS,
   nextBatch,
@@ -23,6 +24,7 @@ import {
   type EventName,
   type Place,
   type Saved,
+  type Shells,
 } from './live/core'
 
 const PANE = 'league-timer'
@@ -46,6 +48,7 @@ const isSaved = (v: unknown): v is Saved => typeof v === 'object' && v !== null 
 
 // This copy of the module's own memory. A reload starts it over; what must last is in $.store.
 const places = new Map<string, Place & { at: number }>()
+const shells = new Map<string, Shells>()
 let isSendDue = false
 let isSending = false
 let lastSweptAt = 0
@@ -101,16 +104,33 @@ async function show($: Engine, sessionId: string, s: Saved, now: { place?: Place
   $.ui.status(`League timer ${duration(view.activeMs)} · ${where}${problem ? ' · not sent yet' : ''}`)
 }
 
-async function note($: Engine, event: EventName, e: HookBase) {
+async function note($: Engine, event: EventName, e: HookBase, isBeat = false) {
   try {
     if (await isOff($)) return
     const now = await $.clock.now()
+    if (!isBeat) shellsOf(e.session_id, e.cwd).lastStep = now
     const place = await placeOf($, e.cwd, now)
     const s = await change($, e.session_id, old => addEvent(old, event, now, place))
     if (event !== 'SessionEnd') await show($, e.session_id, s, { place })
     if (event === 'SessionStart') isSendDue = true
   } catch (err) {
     $.ui.log(`League timer: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+function shellsOf(sessionId: string, cwd: string): Shells {
+  const known = shells.get(sessionId) ?? { cwd, running: 0, hasBackground: false, lastStep: 0, lastBeat: 0 }
+  shells.set(sessionId, known)
+  return known
+}
+
+/** Keeps a session live while its shell commands run: nothing else happens until they end. */
+async function beat($: Engine) {
+  const now = await $.clock.now()
+  for (const [sessionId, s] of shells) {
+    if (!isBeatDue(s, now)) continue
+    s.lastBeat = now
+    await note($, 'PreToolUse', { session_id: sessionId, cwd: s.cwd }, true)
   }
 }
 
@@ -223,7 +243,7 @@ async function pick($: Engine, task: TaskRef | null) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: PANE, description: 'See this session’s league time and put it on a task', immediate: true })
-    $.clock.every(TICK_MS, () => void tick($))
+    $.clock.every(TICK_MS, () => void beat($).then(() => tick($)))
     return next(e)
   })
 
@@ -239,12 +259,26 @@ export const register: Register = on => {
     if (!isOwnCall(e.tool_name)) await note($, 'PostToolUse', e)
     return next(e)
   })
+  // Runs once the command is allowed, so waiting at a permission prompt doesn't count. Only that it runs is noted.
+  on('tool.run', { tool: ['Bash', 'PowerShell'] }, async ($, e, next) => {
+    const session_id = await $.session.id()
+    const cwd = await $.session.cwd()
+    const s = shellsOf(session_id, cwd)
+    await note($, 'PreToolUse', { session_id, cwd })
+    s.running += 1
+    try {
+      return await next(e)
+    } finally {
+      s.running -= 1
+    }
+  })
   on('classic.SubagentStop', async ($, e, next) => {
     await note($, 'SubagentStop', e)
     return next(e)
   })
   on('classic.Stop', async ($, e, next) => {
     await note($, 'Stop', e)
+    shellsOf(e.session_id, e.cwd).hasBackground = (e.background_tasks ?? []).some(t => t.type === 'shell')
     // Sent now, and a headless run's exit waits for it: by SessionEnd its connections are already closed.
     isSendDue = true
     $.session.waitUntil(tick($), { label: 'LeaderClaude live time' })
@@ -252,6 +286,7 @@ export const register: Register = on => {
   })
   on('classic.SessionEnd', async ($, e, next) => {
     await note($, 'SessionEnd', e)
+    shells.delete(e.session_id)
     // If this doesn't finish in time the record stays on disk and the next session sends it.
     if (!(await isOff($))) await sendSession($, e.session_id).catch(() => null)
     return next(e)

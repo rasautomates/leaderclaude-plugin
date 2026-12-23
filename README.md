@@ -23,13 +23,17 @@ Per hook event (session start, prompt submitted, tool finished, stop, session en
 | repo | `octocat/hello-world` (from `git remote get-url origin`) |
 | branch | `feat/example` |
 
+While Claude has a shell command running, in the foreground or the background, the live timer also sends an event about once a
+minute, so a long build or test run counts. It stops 30 minutes after the last step, so a dev server left on doesn't count all
+night. The command itself is never sent.
+
 The live timer also sends the id of the task you picked, if any. Nothing else: no prompts, tool inputs or outputs, file
 paths or code.
 
 Outside a GitHub repo the hooks record nothing. The live timer sends the event, time and session id with no repo or branch.
 That time is listed on your import page, for you only, and doesn't count until you put it on a task.
 
-The timer and the hooks hear the same events, and the server counts overlapping time once, so running both adds no hours.
+The timer and the hooks hear the same steps, and the server counts overlapping time once, so running both adds no hours.
 
 Events buffer locally (`~/.claude/plugins/data/…/buffer.jsonl`) and upload at session start, stop and end, or every 5 minutes.
 

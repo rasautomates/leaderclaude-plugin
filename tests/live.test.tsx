@@ -188,6 +188,64 @@ test('forgets a session not used for two weeks', async ($, on) => {
   expect(w.status.at(-1)).toBe('League timer 0m · octocat/hello-world')
 })
 
+const minutesShown = (w: { status: (string | undefined)[] }) => Number(/timer (?:(\d+)h )?(\d+)m/.exec(w.status.at(-1) ?? '')?.slice(1).reduce((sum, n, i) => sum + Number(n ?? 0) * (i ? 1 : 60), 0) ?? NaN)
+const shell = { id: 'b1', type: 'shell', status: 'running', description: 'Build', command: 'npm run secret-build' }
+
+/** Starts a shell command that runs until `finish` is called. */
+function longCommand(on: On) {
+  let finish = () => {}
+  const done = new Promise<void>(r => { finish = r })
+  on('session.id', () => ({ value: 's1' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('tool.run', async () => {
+    await done
+    return { result: 'built' } as any
+  })
+  return { finish: () => finish() }
+}
+
+test('keeps time while Claude runs a long command, and stops when it ends', async ($, on) => {
+  const w = world(on)
+  const command = longCommand(on)
+  await begin($)
+  const run = $.tool.run({ tool: 'Bash', command: 'npm run secret-build', tool_use_id: 'b1' } as any)
+  await w.clock.advance(20 * M)
+  expect(minutesShown(w)).toBe(20)
+  command.finish()
+  await run
+  await w.clock.advance(20 * M)
+  expect(minutesShown(w)).toBe(20)
+  expect(JSON.stringify(w.sent())).not.toContain('secret-build')
+})
+
+test('keeps time while only background commands are left, until they’re gone', async ($, on) => {
+  const w = world(on)
+  await begin($)
+  await $.classic.Stop({ ...WHO, stop_hook_active: false, background_tasks: [shell] })
+  await w.clock.advance(20 * M)
+  expect(minutesShown(w)).toBe(20)
+  expect(JSON.stringify(w.sent())).not.toContain('secret-build')
+  await $.classic.Stop({ ...WHO, stop_hook_active: false, background_tasks: [] })
+  await w.clock.advance(20 * M)
+  expect(minutesShown(w)).toBe(20)
+})
+
+test('stops half an hour after the last step, whatever is still running', async ($, on) => {
+  const w = world(on)
+  await begin($)
+  await $.classic.Stop({ ...WHO, stop_hook_active: false, background_tasks: [shell] })
+  await w.clock.advance(90 * M)
+  expect(minutesShown(w)).toBe(30)
+})
+
+test('doesn’t count other background work as a command', async ($, on) => {
+  const w = world(on)
+  await begin($)
+  await $.classic.Stop({ ...WHO, stop_hook_active: false, background_tasks: [{ ...shell, type: 'monitor' }] })
+  await w.clock.advance(20 * M)
+  expect(minutesShown(w)).toBe(0)
+})
+
 test('does nothing when switched off', async ($, on) => {
   const w = world(on, { env: { LEADERCLAUDE_DISABLE: '1' } })
   await begin($)

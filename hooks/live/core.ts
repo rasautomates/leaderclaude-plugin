@@ -9,7 +9,12 @@ export const MAX_AGE_MS = 14 * 86_400_000
 /** A tool event this soon after the last kept one adds no time, so it isn't kept. */
 export const THIN_MS = 30_000
 
-export type EventName = 'SessionStart' | 'UserPromptSubmit' | 'PostToolUse' | 'Stop' | 'SubagentStop' | 'SessionEnd'
+/** While a shell command runs, an event this often keeps the session live. */
+export const BEAT_MS = 60_000
+/** But only this long after the last step, so a dev server left running doesn't count all night. */
+export const SHELL_LIMIT_MS = 30 * 60_000
+
+export type EventName = 'SessionStart' | 'UserPromptSubmit' | 'PreToolUse' | 'PostToolUse' | 'Stop' | 'SubagentStop' | 'SessionEnd'
 export type Place = { repo: string | null; branch: string | null }
 export type Kept = Place & { event: EventName; ts: number; task: string | null }
 
@@ -37,11 +42,17 @@ export function repoSlug(remote: string | null | undefined): string | null {
  */
 export const isOwnCall = (toolName: string) => /^mcp__.+__(record_activity|list_todo)$/.test(toolName)
 
+/** The shell commands a session has running: how many Claude is waiting for, and whether any are left in the background. */
+export type Shells = { cwd: string; running: number; hasBackground: boolean; lastStep: number; lastBeat: number }
+
+export const isBeatDue = (s: Shells, now: number) =>
+  (s.running > 0 || s.hasBackground) && now - s.lastStep <= SHELL_LIMIT_MS && now - Math.max(s.lastStep, s.lastBeat) >= BEAT_MS
+
 export function addEvent(s: Saved, event: EventName, ts: number, place: Place): Saved {
   const gap = s.lastTs > 0 ? Math.max(0, ts - s.lastTs) : 0
   const one: Kept = { event, ts, repo: place.repo, branch: place.branch, task: s.task?.id ?? null }
   const isRepeat =
-    (event === 'PostToolUse' || event === 'SubagentStop') &&
+    (event === 'PreToolUse' || event === 'PostToolUse' || event === 'SubagentStop') &&
     s.last !== null &&
     ts - s.last.ts < THIN_MS &&
     s.last.repo === one.repo &&

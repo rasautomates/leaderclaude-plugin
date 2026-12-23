@@ -1,7 +1,7 @@
 {
   "name": "leaderclaude",
   "displayName": "LeaderClaude",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Play your LeaderClaude league from Claude: measures Claude Code active time per repo and branch (hooks), and adds league tools (commit, size, submit, log chat time, scoreboard) via the LeaderClaude MCP server.",
   "author": {
     "name": "rasautomates"
