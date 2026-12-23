@@ -33,8 +33,9 @@ The timer and the hooks hear the same events, and the server counts overlapping 
 
 Events buffer locally (`~/.claude/plugins/data/…/buffer.jsonl`) and upload at session start, stop and end, or every 5 minutes.
 
-It records this everywhere you use Claude Code, not only in your league's repos. Your opponent only sees time that
-matches one of your tasks. The server's privacy policy is at `<server_url>/privacy`.
+It records this everywhere you use Claude Code, not only in your league's repos. Your opponent sees the time that
+matches one of your tasks, and your total for the week as one number. They aren't shown which other repos it was in, or
+when. The server's privacy policy is at `<server_url>/privacy`.
 
 ## Install
 
